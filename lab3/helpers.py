@@ -1,9 +1,9 @@
 import numpy as np
+np.seterr(all="ignore")
 from math import ceil, exp, sqrt
 from matplotlib import pyplot as plt
 from PIL import Image
 from io import BytesIO
-
 
 def get_histogram(image_2d: np.ndarray) -> np.ndarray:
     hist = np.zeros(256, dtype=np.int32)
@@ -218,6 +218,7 @@ def _sobel_gradients(gray: np.ndarray):
 
 
 def harris_corner_detection(image: np.ndarray, k: float = 0.04, threshold: float = 0.01) -> np.ndarray:
+    print(f"Treshold is {threshold}")
     if image is None:
         raise ValueError("Изображение не может быть None")
     if len(image.shape) not in [2, 3]:
@@ -229,7 +230,7 @@ def harris_corner_detection(image: np.ndarray, k: float = 0.04, threshold: float
         gray = image.astype(np.float32)
 
     gray = gray.astype(np.float32)
-    Ix, Iy = _sobel_gradients(gray)
+    Ix, Iy = _sobel_gradients(gray) # первые производные 
 
     Ixx = Ix * Ix
     Ixy = Ix * Iy
@@ -237,13 +238,12 @@ def harris_corner_detection(image: np.ndarray, k: float = 0.04, threshold: float
 
     # Применяем гауссово размытие вручную (ядро 5x5, sigma=1)
     kernel = _gaussian_kernel(5, 1.0)
-    Ixx = _manual_convolve2d(Ixx, kernel)
+    Ixx = _manual_convolve2d(Ixx, kernel) # 
     Ixy = _manual_convolve2d(Ixy, kernel)
     Iyy = _manual_convolve2d(Iyy, kernel)
 
     det = Ixx * Iyy - Ixy * Ixy
-    trace = Ixx + Iyy
-    R = det - k * (trace ** 2)
+    R = det - k * ((Ixx + Iyy) ** 2)
 
     R = np.maximum(R, 0)
     max_val = R.max()
@@ -263,17 +263,19 @@ def harris_corner_detection(image: np.ndarray, k: float = 0.04, threshold: float
     result = image.copy()
     if len(result.shape) == 2:
         result = np.stack([result, result, result], axis=2)
-    result[corners] = [255, 0, 0]
+    
+    result = image.copy()
+    if len(result.shape) == 2:
+        result = np.stack([result, result, result], axis=2)
+    
+    corner_coords = np.where(corners)
+    for y, x in zip(corner_coords[0], corner_coords[1]):
+        cv2_style_circle(result, x, y, radius=3, color=(255, 0, 0))  # Красные круги
+    
     return result
 
 
-    for coord in coords:
-        y, x = coord
-        cv2.circle(result, (x, y), 3, (255, 0, 0), -1)
-
-    return result
-
-def _shi_tomasi_response(Ixx, Iyy, Ixy):
+def _shi_tomasi_response(Ixx, Iyy, Ixy) -> int:
     # Находим собственные значения вручную: λ = (T ± sqrt(T² - 4D)) / 2
     T = Ixx + Iyy
     D = Ixx * Iyy - Ixy * Ixy

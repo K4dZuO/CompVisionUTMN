@@ -1,0 +1,2 @@
+class LayoutModel:
+    pass
