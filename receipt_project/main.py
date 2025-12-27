@@ -12,8 +12,10 @@ from PySide6.QtWidgets import (
 from PySide6.QtGui import QPixmap, QImage, QWheelEvent
 from PySide6.QtCore import Qt
 
-from treat_alg import detect_receipt_bbox 
+from treat_alg import detect_receipt_bbox
 from layout_model import LayoutModel
+from infer import detector
+from ocr_module import ocr_processor
 
 def cv_to_qpixmap(img_bgr):
     img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
@@ -78,6 +80,7 @@ class ReceiptApp(QMainWindow):
 
         self.image = None
         self.image_path = None
+        self.detected_zones = []  # Детектированные зоны чека
 
         # ---- Кнопки загрузки ----
         self.btn_load = QPushButton("Загрузить")
@@ -193,12 +196,14 @@ class ReceiptApp(QMainWindow):
         self.label_filename.setText(f"Файл: {self.image_path.name}")
         self.text_items.clear()
         self.text_total.clear()
+        self.detected_zones = []  # Очистка предыдущих зон
 
 
     def process_image(self):
         if self.image is None:
             return
 
+        # Шаг 1: Детекция области чека
         bbox = detect_receipt_bbox(self.image)
         if bbox is None:
             msg = QMessageBox(self)
@@ -210,19 +215,80 @@ class ReceiptApp(QMainWindow):
 
         x1, y1, x2, y2 = bbox
         receipt = self.image[y1:y2, x1:x2]
-        
-        # layout_model = LayoutModel()
-        # img_layouts = layout_model.make_layout(receipt) 
-        
-        items_text = "OCR: список товаров (будет подключено)"
-        text_total = "OCR: итог (будет подключено)"
-        
-        pix = cv_to_qpixmap(receipt)
+
+        # Шаг 2: Детекция зон на чеке с помощью YOLO
+        print("[INFO] Детекция зон чека...")
+        self.detected_zones = detector.detect_zones(receipt)
+
+        # Шаг 3: Визуализация детектированных зон
+        if self.detected_zones:
+            receipt_with_zones = detector.visualize_zones(receipt, self.detected_zones)
+            print(f"[OK] Найдено {len(self.detected_zones)} зон")
+        else:
+            receipt_with_zones = receipt.copy()
+            print("[WARNING] Зоны не детектированы")
+
+        # Шаг 4: OCR распознавание текста в зонах
+        print("[INFO] Распознавание текста в зонах...")
+        ocr_results = ocr_processor.process_zones_text(receipt, self.detected_zones)
+
+        # Шаг 5: Формирование текста для отображения
+        items_text = self._format_items_text(ocr_results.get("items", ""))
+        text_total = self._format_total_text(ocr_results.get("total", ""))
+
+        # Шаг 6: Отображение результата
+        pix = cv_to_qpixmap(receipt_with_zones)
         self.view_right.set_image(pix)
 
-        # Заглушки под OCR
+        # Обновление текстовых полей
         self.text_items.setText(items_text)
         self.text_total.setText(text_total)
+
+    def _format_items_text(self, ocr_text=""):
+        """Форматирование текста для зоны товаров"""
+        zones_items = [z for z in self.detected_zones if z["name"] == "items"]
+
+        text = "=== СПИСОК ТОВАРОВ ===\n\n"
+
+        if not zones_items:
+            text += "Зона товаров не найдена"
+        else:
+            zone = zones_items[0]  # Берем первую найденную зону items
+            x1, y1, x2, y2 = map(int, zone["xyxy"])
+            conf = zone["conf"]
+            text += f"Зона обнаружена (уверенность: {conf:.2f})\n"
+            text += f"Координаты: ({x1},{y1}) - ({x2},{y2})\n\n"
+
+            if ocr_text and ocr_text not in ["Текст не найден", "Текст не распознан", "Пустая зона"]:
+                text += "Распознанный текст:\n"
+                text += ocr_text
+            else:
+                text += "Текст не распознан или отсутствует"
+
+        return text.strip()
+
+    def _format_total_text(self, ocr_text=""):
+        """Форматирование текста для зоны итогов"""
+        zones_total = [z for z in self.detected_zones if z["name"] == "total"]
+
+        text = "=== ИТОГ ===\n\n"
+
+        if not zones_total:
+            text += "Зона итогов не найдена"
+        else:
+            zone = zones_total[0]  # Берем первую найденную зону total
+            x1, y1, x2, y2 = map(int, zone["xyxy"])
+            conf = zone["conf"]
+            text += f"Зона обнаружена (уверенность: {conf:.2f})\n"
+            text += f"Координаты: ({x1},{y1}) - ({x2},{y2})\n\n"
+
+            if ocr_text and ocr_text not in ["Текст не найден", "Текст не распознан", "Пустая зона"]:
+                text += "Распознанный текст:\n"
+                text += ocr_text
+            else:
+                text += "Текст не распознан или отсутствует"
+
+        return text.strip()
 
 
 if __name__ == "__main__":
